@@ -234,6 +234,7 @@ const { runAction } = useAppActions();
 
           <ListCard
             id="visits-records"
+            className="visits-list-card"
             padded={false}
             title="الزيارات المسجلة"
             subtitle={`${rows.length} زيارة مطابقة`}

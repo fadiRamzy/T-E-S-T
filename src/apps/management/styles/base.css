@@ -1356,3 +1356,6 @@
 /* totals column — distinct, coordinated, immediately recognizable */
 .scope-mgmt .leave-summary-total, .scope-mgmt.leave-summary-total { color: var(--brand-800); background: var(--brand-100); font-weight: 800; box-shadow: inset 0 2px 0 var(--brand-500); }
 .scope-mgmt .leave-filter-panel, .scope-mgmt.leave-filter-panel { border: 1px solid var(--brand-100); border-radius: var(--ui-radius); background: var(--brand-50); }
+
+/* توقيت الزيارات: بطاقة قائمة الزيارات المسجلة تبقى ثابتة عند الضغط على تعديل/حذف (بدون رفع/إنزال عند فقدان التحويم) */
+.scope-mgmt .card.visits-list-card, .scope-mgmt .card.visits-list-card:hover { transform: none; }
