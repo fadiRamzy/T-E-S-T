@@ -159,13 +159,13 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
       // الترويسة: الزخرفة خلف المحتوى + العنوان والعنوان الفرعي بمحاذاة اليمين
       page.image('Im1', IMAGE.x, IMAGE.top, IMAGE.width, IMAGE.height);
       const titleWidth = TITLE_RIGHT - (IMAGE.x + IMAGE.width + 8);
-      const lines = wrapText(reportHeading, 10, titleWidth, fonts.bold.metrics);
-      lines.forEach((line, index) => page.text(line, { x: LEFT, top: 14 + index * 14, font: 'bold', size: 10, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT }));
-      const subtitleTop = 14 + lines.length * 14 + 2;
-      page.text('اداره المخاطر – شركة كاش للتمويل المتناهي الصغر', { x: LEFT, top: subtitleTop, font: 'bold', size: 10, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT });
+      const lines = wrapText(reportHeading, 12, titleWidth, fonts.bold.metrics);
+      lines.forEach((line, index) => page.text(line, { x: LEFT, top: 14 + index * 16, font: 'bold', size: 12, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT }));
+      const subtitleTop = 14 + lines.length * 16 + 2;
+      page.text('اداره المخاطر – شركة كاش للتمويل المتناهي الصغر', { x: LEFT, top: subtitleTop, font: 'bold', size: 12, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT });
       y = Math.max(76, subtitleTop + 24); // أسفل شعار الترويسة
     } else {
-      page.text(`${reportHeading} — تابع`, { x: LEFT, top: 14, font: 'bold', size: 10, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT });
+      page.text(`${reportHeading} — تابع`, { x: LEFT, top: 14, font: 'bold', size: 12, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT });
       y = CONTINUED_TOP + 4;
     }
   };
@@ -173,8 +173,8 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
 
   /** عنوان قسم مرقّم: الرقم على اليمين ثم النص — كحلي عريض 12pt */
   const heading = (title: string, no: number, continued = false) => {
-    page.text(`${no}.`, { x: RIGHT - 27, top: y + 4.5, font: 'bold', size: 10, color: C.navy, align: 'right', maxWidth: 20 });
-    page.text(continued ? `${title} — تابع` : title, { x: LEFT, top: y + 4.5, font: 'bold', size: 10, color: C.navy, align: 'right', maxWidth: RIGHT - 35 - LEFT });
+    page.text(`${no}.`, { x: RIGHT - 27, top: y + 4.5, font: 'bold', size: 11, color: C.navy, align: 'right', maxWidth: 20 });
+    page.text(continued ? `${title} — تابع` : title, { x: LEFT, top: y + 4.5, font: 'bold', size: 11, color: C.navy, align: 'right', maxWidth: RIGHT - 35 - LEFT });
     y += HEADING_H + 4;
   };
   const SECTION_GAP = 6;
