@@ -41,7 +41,7 @@ const CONTINUED_TOP = 40;
 const CONTENT_BOTTOM = PAGE_H - 57; // هامش سفلي 1134 twips في القالب
 const FOOTER_RULE_TOP = PAGE_H - 41.5;
 const TITLE_RIGHT = RIGHT - 12.7; // مسافات البداية قبل العنوان في القالب
-const HEADING_H = 22;
+const HEADING_H = 20;
 const CELL_PAD_X = 4;
 const CELL_PAD_Y = 2.5;
 const IMAGE = { x: -18.25, top: 0, width: 224.95, height: 271.2 }; // موضع الزخرفة في القالب
@@ -57,7 +57,7 @@ const C = {
 };
 /* أحجام خطوط الجداول والملاحظات مطابقة للقالب: بيانات الموظف 10pt · الملاحظات وباقي الأقسام 9pt */
 const IDENTITY: TableOptions = { bodySize: 10, headerSize: 10, bodyBold: true, lineH: 13, minRow: 21 };
-const DENSE: TableOptions = { bodySize: 9, headerSize: 9, bodyBold: false, lineH: 11.8, minRow: 19.95 };
+const DENSE: TableOptions = { bodySize: 10, headerSize: 10, bodyBold: false, lineH: 12.8, minRow: 20 };
 
 const val = (value: unknown): string => value === null || value === undefined ? '' : String(value).trim();
 const d = (value?: string | null) => value ? value.slice(0,10) : '';
@@ -159,13 +159,13 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
       // الترويسة: الزخرفة خلف المحتوى + العنوان والعنوان الفرعي بمحاذاة اليمين
       page.image('Im1', IMAGE.x, IMAGE.top, IMAGE.width, IMAGE.height);
       const titleWidth = TITLE_RIGHT - (IMAGE.x + IMAGE.width + 8);
-      const lines = wrapText(reportHeading, 23.5, titleWidth, fonts.bold.metrics);
-      lines.forEach((line, index) => page.text(line, { x: LEFT, top: 12 + index * 29, font: 'bold', size: 23.5, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT }));
-      const subtitleTop = 12 + lines.length * 29 + 1;
-      page.text('اداره المخاطر – شركة كاش للتمويل المتناهي الصغر', { x: LEFT, top: subtitleTop, font: 'bold', size: 10.4, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT });
-      y = Math.max(62, subtitleTop + 24);
+      const lines = wrapText(reportHeading, 10, titleWidth, fonts.bold.metrics);
+      lines.forEach((line, index) => page.text(line, { x: LEFT, top: 14 + index * 14, font: 'bold', size: 10, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT }));
+      const subtitleTop = 14 + lines.length * 14 + 2;
+      page.text('اداره المخاطر – شركة كاش للتمويل المتناهي الصغر', { x: LEFT, top: subtitleTop, font: 'bold', size: 10, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT });
+      y = Math.max(76, subtitleTop + 24); // أسفل شعار الترويسة
     } else {
-      page.text(`${reportHeading} — تابع`, { x: LEFT, top: 14, font: 'bold', size: 14.5, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT });
+      page.text(`${reportHeading} — تابع`, { x: LEFT, top: 14, font: 'bold', size: 10, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT });
       y = CONTINUED_TOP + 4;
     }
   };
@@ -173,8 +173,8 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
 
   /** عنوان قسم مرقّم: الرقم على اليمين ثم النص — كحلي عريض 12pt */
   const heading = (title: string, no: number, continued = false) => {
-    page.text(`${no}.`, { x: RIGHT - 27, top: y + 2.5, font: 'bold', size: 15.5, color: C.navy, align: 'right', maxWidth: 20 });
-    page.text(continued ? `${title} — تابع` : title, { x: LEFT, top: y + 2.5, font: 'bold', size: 15.5, color: C.navy, align: 'right', maxWidth: RIGHT - 35 - LEFT });
+    page.text(`${no}.`, { x: RIGHT - 27, top: y + 4.5, font: 'bold', size: 10, color: C.navy, align: 'right', maxWidth: 20 });
+    page.text(continued ? `${title} — تابع` : title, { x: LEFT, top: y + 4.5, font: 'bold', size: 10, color: C.navy, align: 'right', maxWidth: RIGHT - 35 - LEFT });
     y += HEADING_H + 4;
   };
   const SECTION_GAP = 6;
@@ -197,7 +197,7 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
     })).filter(lane => lane.columns.length);
     if (!lanes.length) return;
     const no = ++sectionNo;
-    const captionH = lanes.some(lane => lane.caption) ? 16 : 0;
+    const captionH = lanes.some(lane => lane.caption) ? 17 : 0;
     const headerLineH = options.headerSize * 1.3;
     const headerLines = lanes.map(lane => lane.columns.map(col => wrapText(col.label, options.headerSize, col.width - CELL_PAD_X * 2, fonts.bold.metrics)));
     const headerH = Math.max(options.minRow, Math.max(...headerLines.flat().map(lines => lines.length)) * headerLineH + CELL_PAD_Y * 2);
@@ -229,7 +229,7 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
       }
       if (captionH) {
         lanes.forEach(lane => {
-          if (lane.caption) page.text(lane.caption, { x: lane.x, top: y + 2, font: 'bold', size: 9, color: C.navy, align: 'right', maxWidth: lane.width });
+          if (lane.caption) page.text(lane.caption, { x: lane.x, top: y + 2, font: 'bold', size: 10, color: C.navy, align: 'right', maxWidth: lane.width });
         });
         y += captionH;
       }
@@ -420,7 +420,7 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
   /* التذييل: خط علوي رفيع C9D6E2 ونص رمادي متوسّط كما في القالب */
   pages.forEach((current, index) => {
     current.line(LEFT, FOOTER_RULE_TOP, RIGHT, FOOTER_RULE_TOP, C.footerRule, 0.5);
-    current.text(`كاش للتمويل متناهي الصغر — ملف الموظف — صفحة ${index + 1} من ${pages.length}`, { x: LEFT, top: FOOTER_RULE_TOP + 4.5, font: 'regular', size: 10.4, color: C.footerText, align: 'center', maxWidth: CONTENT_W });
+    current.text(`كاش للتمويل متناهي الصغر — ملف الموظف — صفحة ${index + 1} من ${pages.length}`, { x: LEFT, top: FOOTER_RULE_TOP + 4.5, font: 'regular', size: 10, color: C.footerText, align: 'center', maxWidth: CONTENT_W });
     doc.addPage(current);
   });
   return doc.build();
