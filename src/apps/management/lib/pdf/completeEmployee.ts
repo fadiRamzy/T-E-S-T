@@ -256,7 +256,14 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
       y += height;
     };
 
-    if (y + HEADING_H + 4 + captionH + headerH + partHeight(lineCount(0)) > CONTENT_BOTTOM) newPage();
+    // الجدول كله في صفحة واحدة متى أمكن: إن لم يتّسع في المتبقي ينتقل بالكامل للصفحة التالية.
+    // الانقسام بين الصفحات يبقى فقط للجداول الأطول من صفحة كاملة.
+    let wholeHeight = HEADING_H + 4 + captionH + headerH;
+    for (let index = 0; index < count; index += 1) wholeHeight += partHeight(lineCount(index));
+    const freshCapacity = CONTENT_BOTTOM - (CONTINUED_TOP + 4);
+    if (wholeHeight <= freshCapacity) {
+      if (y + wholeHeight > CONTENT_BOTTOM) newPage();
+    } else if (y + HEADING_H + 4 + captionH + headerH + partHeight(lineCount(0)) > CONTENT_BOTTOM) newPage();
     heading(title, no);
     openPart(false);
     const fullPageLines = Math.floor((CONTENT_BOTTOM - (CONTINUED_TOP + HEADING_H + 4 + captionH + headerH) - CELL_PAD_Y * 2) / options.lineH);
