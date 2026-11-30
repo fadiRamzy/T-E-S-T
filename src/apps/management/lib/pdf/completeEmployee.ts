@@ -3,9 +3,10 @@ import { EMPLOYEE_STATUS_LABELS, INSPECTION_RESULT_LABELS, MINUTE_RESULT_LABELS,
 import { attendanceDelayMinutes, earlyDepartureMinutes } from '../attendance';
 import { minuteTiming } from '../calc';
 import { fmtDurationWords, fmtNumber, fmtTime } from '../format';
-import type { PdfFontSource } from './writer';
+import type { PdfFontSource, PdfImageSource } from './writer';
 import { PdfDocument, type PdfPage } from './writer';
 import { wrapText } from './shape';
+import { HEADER_IMAGE } from './headerImage';
 
 export interface CompleteEmployeeData {
   employee: Employee;
@@ -21,31 +22,43 @@ export interface CompleteEmployeeData {
   observations: Observation[];
 }
 
-type Column = { label: string; width: number; value: string };
-type TableData = { title?: string; columns: Column[]; rows: Record<string, string>[]; compact?: boolean };
+
+/**
+ * تصميم ملف الموظف مطابق لقالب Word المرجعي:
+ * زخرفة الترويسة (شعار كاش) · عناوين مرقّمة بلون كحلي · جداول برأس كحلي #1F3A5F وحدود #C5CFD9 ·
+ * صندوق الملاحظات الرمادي #F2F2F2 بنقاط سهمية · تذييل بخط علوي رفيع.
+ */
+type Column = { label: string; width: number; value: string; align?: 'center' | 'right'; bold?: boolean; color?: string };
+type Lane = { x: number; width: number; columns: Column[]; rows: Record<string, string>[]; caption?: string };
+type TableOptions = { bodySize: number; headerSize: number; bodyBold: boolean; lineH: number; minRow: number };
 
 const PAGE_W = 595.28; // A4 portrait, points
 const PAGE_H = 841.89;
-const MARGIN = 20; // 7.1 mm
-const CONTENT_W = PAGE_W - MARGIN * 2;
-const TOP = 48;
-const FOOTER_TOP = PAGE_H - 28;
-const BODY_SIZE = 9.4;
-const LINE_H = 12;
+const LEFT = 10; // هوامش القالب: يمين ≈ 10.3pt · يسار 9pt
+const RIGHT = PAGE_W - 12.3;
+const CONTENT_W = RIGHT - LEFT;
+const CONTINUED_TOP = 40;
+const CONTENT_BOTTOM = PAGE_H - 57; // هامش سفلي 1134 twips في القالب
+const FOOTER_RULE_TOP = PAGE_H - 41.5;
+const TITLE_RIGHT = RIGHT - 12.7; // مسافات البداية قبل العنوان في القالب
+const HEADING_H = 22;
 const CELL_PAD_X = 4;
-const CELL_PAD_Y = 4;
+const CELL_PAD_Y = 2.5;
+const IMAGE = { x: -18.25, top: 0, width: 224.95, height: 271.2 }; // موضع الزخرفة في القالب
 const C = {
-  navy: '0.141 0.231 0.325', // #243B53
-  section: '0.259 0.416 0.541', // #426A8A
-  headerFill: '0.863 0.906 0.941', // #DCE7F0
-  headerText: '0.141 0.231 0.325',
-  body: '0.133 0.133 0.133',
-  muted: '0.39 0.43 0.48',
-  border: '0.78 0.83 0.88',
-  alt: '0.961 0.973 0.984', // #F5F8FB
+  navy: '0.1216 0.2275 0.3725', // #1F3A5F
+  border: '0.7725 0.8118 0.8510', // #C5CFD9
+  notesFill: '0.9490 0.9490 0.9490', // #F2F2F2
+  accent: '0.5020 0.2039 0.0510', // #80340D
   white: '1 1 1',
-  note: '0.925 0.953 0.977',
+  black: '0 0 0',
+  footerText: '0.3725 0.4196 0.4784', // #5F6B7A
+  footerRule: '0.7882 0.8392 0.8863', // #C9D6E2
 };
+/* Times New Roman أصغر بصريًا من Arial في العربية؛ الأحجام مكبّرة نحو 1.3× لتطابق حجم القالب على الصفحة */
+const IDENTITY: TableOptions = { bodySize: 13, headerSize: 13, bodyBold: true, lineH: 16.5, minRow: 25 };
+const DENSE: TableOptions = { bodySize: 10.2, headerSize: 10.8, bodyBold: false, lineH: 13.4, minRow: 21.5 };
+
 const val = (value: unknown): string => value === null || value === undefined ? '' : String(value).trim();
 const d = (value?: string | null) => value ? value.slice(0,10) : '';
 const t = (value?: string | null) => value ? fmtTime(value) : '';
@@ -100,6 +113,20 @@ function employeeTables(input: CompleteEmployeeData) {
   return { visits, minutes, leaves, permissions, late, early, observations };
 }
 
+
+function base64ToBytes(value: string): Uint8Array {
+  const binary = atob(value);
+  const out = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) out[index] = binary.charCodeAt(index);
+  return out;
+}
+
+/** تاريخ التعيين بصيغة القالب DD-MM-YYYY */
+function dmy(value?: string | null): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? '');
+  return match ? `${match[3]}-${match[2]}-${match[1]}` : val(value);
+}
+
 function usableColumns(columns: Column[], rows: Record<string, string>[]): Column[] {
   return columns.filter(column => rows.some(row => Boolean(row[column.value])));
 }
@@ -108,256 +135,292 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
   const doc = new PdfDocument(PAGE_W, PAGE_H);
   doc.addFont('TimesNewRomanPSMT', 'F1', fonts.regular);
   doc.addFont('TimesNewRomanPS-BoldMT', 'F2', fonts.bold);
+  const headerImage: PdfImageSource = {
+    width: HEADER_IMAGE.width,
+    height: HEADER_IMAGE.height,
+    rgbFlate: base64ToBytes(HEADER_IMAGE.rgbFlateBase64),
+    alphaFlate: base64ToBytes(HEADER_IMAGE.alphaFlateBase64),
+  };
+  doc.addImage('Im1', headerImage);
+
   const tables = employeeTables(data);
+  const employee = data.employee;
   const pages: PdfPage[] = [];
-  const reportHeading = `ملف الموظف / ${val(data.employee.name)}`;
+  const reportHeading = `ملف الموظف / ${val(employee.name)}`;
+  const metricsOf = (bold: boolean) => (bold ? fonts.bold.metrics : fonts.regular.metrics);
   let page!: PdfPage;
-  let y = TOP;
-  const contentBottom = FOOTER_TOP - 9;
+  let y = 0;
+  let sectionNo = 0;
+
   const newPage = () => {
     page = doc.newPage();
     pages.push(page);
-    const continued = pages.length > 1;
-    const heading = continued ? `${reportHeading} — تابع` : reportHeading;
-    const size = continued ? 11.5 : 16;
-    const lines = wrapText(heading, size, CONTENT_W, fonts.bold.metrics);
-    lines.forEach((line,index) => page.text(line,{x:MARGIN,top:13+index*(continued?14:18),font:'bold',size,color:C.navy,align:'right',maxWidth:CONTENT_W}));
-    y = Math.max(TOP, 15 + lines.length*(continued?14:18));
+    if (pages.length === 1) {
+      // الترويسة: الزخرفة خلف المحتوى + العنوان والعنوان الفرعي بمحاذاة اليمين
+      page.image('Im1', IMAGE.x, IMAGE.top, IMAGE.width, IMAGE.height);
+      const titleWidth = TITLE_RIGHT - (IMAGE.x + IMAGE.width + 8);
+      const lines = wrapText(reportHeading, 23.5, titleWidth, fonts.bold.metrics);
+      lines.forEach((line, index) => page.text(line, { x: LEFT, top: 12 + index * 29, font: 'bold', size: 23.5, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT }));
+      const subtitleTop = 12 + lines.length * 29 + 1;
+      page.text('اداره المخاطر – شركة كاش للتمويل المتناهي الصغر', { x: LEFT, top: subtitleTop, font: 'bold', size: 10.4, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT });
+      y = Math.max(62, subtitleTop + 24);
+    } else {
+      page.text(`${reportHeading} — تابع`, { x: LEFT, top: 14, font: 'bold', size: 14.5, color: C.navy, align: 'right', maxWidth: TITLE_RIGHT - LEFT });
+      y = CONTINUED_TOP + 4;
+    }
   };
   newPage();
 
-  const sectionTitle = (title: string, continued = false) => {
-    y += 2;
-    page.text(continued ? `${title} — تابع` : title,{x:MARGIN,top:y,font:'bold',size:11.2,color:C.section,align:'right',maxWidth:CONTENT_W});
-    page.line(MARGIN,y+14,PAGE_W-MARGIN,y+14,C.border,.55);
-    y += 20;
+  /** عنوان قسم مرقّم: الرقم على اليمين ثم النص — كحلي عريض 12pt */
+  const heading = (title: string, no: number, continued = false) => {
+    page.text(`${no}.`, { x: RIGHT - 27, top: y + 2.5, font: 'bold', size: 15.5, color: C.navy, align: 'right', maxWidth: 20 });
+    page.text(continued ? `${title} — تابع` : title, { x: LEFT, top: y + 2.5, font: 'bold', size: 15.5, color: C.navy, align: 'right', maxWidth: RIGHT - 35 - LEFT });
+    y += HEADING_H + 4;
   };
-  const startSection = (title: string, firstBlockHeight = 20) => {
-    if (y + 20 + firstBlockHeight > contentBottom) newPage();
-    sectionTitle(title);
-  };
-  const rowLines = (row: Record<string,string>, columns: Column[], size = BODY_SIZE) =>
-    columns.map(col => row[col.value] ? wrapText(row[col.value],size,col.width-CELL_PAD_X*2,fonts.regular.metrics) : ['']);
-  const rowLineCount = (wrapped: string[][]) => Math.max(1,...wrapped.map(lines=>lines.length));
-  const columnsFor = (table: TableData, keep = false) => (keep ? table.columns : usableColumns(table.columns,table.rows)).map(col=>({...col}));
-  const normalizedColumns = (columns: Column[], width: number) => {
-    const total=columns.reduce((sum,col)=>sum+col.width,0);
-    if(total>0 && Math.abs(total-width)>.5) columns.forEach(col=>{col.width=col.width*width/total;});
-    return columns;
-  };
-  const drawHeader = (columns: Column[], x: number, width: number, height = 17) => {
-    let right=x+width;
-    for(const col of columns){
-      const cx=right-col.width;
-      page.rect(cx,y,col.width,height,{fill:C.headerFill});
-      page.rect(cx,y,col.width,height,{stroke:C.border,lineWidth:.45});
-      page.text(col.label,{x:cx+CELL_PAD_X,top:y+4,font:'bold',size:9,color:C.headerText,align:'right',maxWidth:col.width-CELL_PAD_X*2});
-      right=cx;
-    }
-    y+=height;
-  };
-  const drawTitleBandAt = (title: string, x: number, width: number, top: number) => {
-    page.rect(x,top,width,14,{fill:C.headerFill});
-    page.rect(x,top,width,14,{stroke:C.border,lineWidth:.45});
-    page.text(title,{x:x+4,top:top+1.6,font:'bold',size:9.2,color:C.headerText,align:'right',maxWidth:width-8});
-  };
-  const drawTitleBand = (title: string, x: number, width: number) => {
-    drawTitleBandAt(title,x,width,y);
-    y+=18;
-  };
-  const drawRowPart = (wrapped: string[][], columns: Column[], x: number, width: number,
-    firstLine: number, takeLines: number, index: number, size = BODY_SIZE) => {
-    const visible=Math.max(1,...wrapped.map(lines=>Math.min(takeLines,Math.max(0,lines.length-firstLine))));
-    const height=Math.max(18,visible*LINE_H+CELL_PAD_Y*2);
-    page.rect(x,y,width,height,{fill:index%2?C.alt:C.white});
-    page.rect(x,y,width,height,{stroke:C.border,lineWidth:.4});
-    let right=x+width;
-    columns.forEach((col,i)=>{
-      const cx=right-col.width;
-      if(i>0) page.line(cx,y,cx,y+height,C.border,.35);
-      const subset=wrapped[i].slice(firstLine,firstLine+takeLines);
-      subset.forEach((line,lineIndex)=>page.text(line,{x:cx+CELL_PAD_X,top:y+CELL_PAD_Y+lineIndex*LINE_H,font:'regular',size,color:C.body,align:'right',maxWidth:col.width-CELL_PAD_X*2}));
-      right=cx;
-    });
-    y+=height;
-  };
-  const drawPaginatedTable = (title: string, table: TableData, x: number, width: number, options: { titleBand?: boolean; keepColumns?: boolean; bodySize?: number; headerHeight?: number } = {}) => {
-    if(!table.rows.length) return;
-    const cols=normalizedColumns(columnsFor(table,options.keepColumns),width);
-    if(!cols.length) return;
-    const size=options.bodySize??BODY_SIZE;
-    const headerH=options.headerHeight??17;
-    const bandH=options.titleBand&&table.title?15:0;
-    const wrappedRows=table.rows.map(row=>rowLines(row,cols,size));
-    const firstLines=wrappedRows.length?rowLineCount(wrappedRows[0]):1;
-    const firstH=Math.max(18,firstLines*LINE_H+CELL_PAD_Y*2);
-    startSection(title,bandH+headerH+Math.min(firstH,contentBottom-TOP));
-    const openPart=(continued:boolean)=>{
-      if(continued){newPage();sectionTitle(title,true);}
-      if(options.titleBand&&table.title)drawTitleBand(table.title,x,width);
-      drawHeader(cols,x,width,headerH);
-    };
-    openPart(false);
-    for(let index=0;index<table.rows.length;index++){
-      const wrapped=wrappedRows[index];
-      const totalLines=rowLineCount(wrapped);
-      const wholeHeight=Math.max(18,totalLines*LINE_H+CELL_PAD_Y*2);
-      const fullPageLines=Math.floor((contentBottom-(TOP+20+bandH+headerH)-2*CELL_PAD_Y)/LINE_H);
-      if(totalLines<=fullPageLines && y+wholeHeight>contentBottom)openPart(true);
-      let firstLine=0;
-      while(firstLine<totalLines){
-        let capacity=Math.floor((contentBottom-y-2*CELL_PAD_Y)/LINE_H);
-        if(capacity<1){openPart(true);capacity=Math.floor((contentBottom-y-2*CELL_PAD_Y)/LINE_H);}
-        const take=Math.min(totalLines-firstLine,capacity);
-        drawRowPart(wrapped,cols,x,width,firstLine,take,index,size);
-        firstLine+=take;
-        if(firstLine<totalLines)openPart(true);
-      }
-    }
-    y+=3;
-  };
-  const drawPaginatedTwoTables = (title:string,rightTable:TableData,leftTable:TableData,options:{titleBand?:boolean;oneFullIfSolo?:boolean;bodySize?:number;keepColumns?:boolean}={})=>{
-    if(!rightTable.rows.length&&!leftTable.rows.length)return;
-    const gap=8, half=(CONTENT_W-gap)/2;
-    if(options.oneFullIfSolo&&(!rightTable.rows.length||!leftTable.rows.length)){
-      const table=rightTable.rows.length?rightTable:leftTable;
-      drawPaginatedTable(title,table,MARGIN,CONTENT_W,{titleBand:options.titleBand,bodySize:options.bodySize,keepColumns:options.keepColumns});
-      return;
-    }
-    const rightCols=normalizedColumns(columnsFor(rightTable,options.keepColumns),half);
-    const leftCols=normalizedColumns(columnsFor(leftTable,options.keepColumns),half);
-    const rightLines=rightTable.rows.map(row=>rowLineCount(rowLines(row,rightCols,options.bodySize??BODY_SIZE)));
-    const leftLines=leftTable.rows.map(row=>rowLineCount(rowLines(row,leftCols,options.bodySize??BODY_SIZE)));
-    const count=Math.max(rightTable.rows.length,leftTable.rows.length);
-    const headerH=17, bandH=options.titleBand?15:0;
-    const firstLines=Math.max(rightLines[0]??0,leftLines[0]??0,1);
-    startSection(title,bandH+headerH+Math.min(Math.max(18,firstLines*LINE_H+CELL_PAD_Y*2),contentBottom-TOP));
-    const openPart=(continued:boolean)=>{
-      if(continued){newPage();sectionTitle(title,true);}
-      if(options.titleBand&&(rightTable.title||leftTable.title)){
-        const bandY=y;
-        if(rightTable.title)drawTitleBandAt(rightTable.title,MARGIN+half+gap,half,bandY);
-        if(leftTable.title)drawTitleBandAt(leftTable.title,MARGIN,half,bandY);
-        y=bandY+18;
-      }
-      const headerTop=y;
-      drawHeader(rightCols,MARGIN+half+gap,half,headerH);
-      y=headerTop;
-      drawHeader(leftCols,MARGIN,half,headerH);
-      y=headerTop+headerH;
-    };
-    openPart(false);
-    for(let index=0;index<count;index++){
-      const rightRow=rightTable.rows[index], leftRow=leftTable.rows[index];
-      const rightWrapped=rightRow?rowLines(rightRow,rightCols,options.bodySize??BODY_SIZE):[];
-      const leftWrapped=leftRow?rowLines(leftRow,leftCols,options.bodySize??BODY_SIZE):[];
-      const lines=Math.max(rightRow?rowLineCount(rightWrapped):0,leftRow?rowLineCount(leftWrapped):0,1);
-      const wholeHeight=Math.max(18,lines*LINE_H+CELL_PAD_Y*2);
-      const maxLines=Math.floor((contentBottom-(TOP+20+headerH+bandH)-CELL_PAD_Y*2)/LINE_H);
-      if(lines<=maxLines&&y+wholeHeight>contentBottom)openPart(true);
-      let firstLine=0;
-      while(firstLine<lines){
-        let capacity=Math.floor((contentBottom-y-2*CELL_PAD_Y)/LINE_H);
-        if(capacity<1){openPart(true);capacity=Math.floor((contentBottom-y-2*CELL_PAD_Y)/LINE_H);}
-        const take=Math.min(lines-firstLine,capacity);
-        const rowStart=y;
-        if(rightRow)drawRowPart(rightWrapped,rightCols,MARGIN+half+gap,half,firstLine,take,index,options.bodySize??BODY_SIZE);
-        const rightY=y;
-        y=rowStart;
-        if(leftRow)drawRowPart(leftWrapped,leftCols,MARGIN,half,firstLine,take,index,options.bodySize??BODY_SIZE);
-        const leftY=y;
-        y=Math.max(rightY,leftY);
-        firstLine+=take;
-        if(firstLine<lines)openPart(true);
-      }
-    }
-    y+=3;
+  const SECTION_GAP = 6;
+
+  const fitColumns = (columns: Column[], width: number): Column[] => {
+    const total = columns.reduce((sum, col) => sum + col.width, 0);
+    return columns.map(col => ({ ...col, width: total > 0 ? (col.width * width) / total : col.width }));
   };
 
-  // Compact identity grid follows the one report heading already placed by newPage().
-  const employee=data.employee;
-  const infoPairs=([
-    ['كود الموظف',val(employee.code)],['رقم الموظف',val(employee.employeeNo)],['تاريخ التعيين',d(employee.employmentDate)],['الوظيفة',val(employee.jobTitle)],
-    ['القطاع',val(employee.sector)],['الفروع المكلف بها',val(employee.branches)],['المحافظة',val(employee.governorate)],['الحالة',`${EMPLOYEE_STATUS_LABELS[employee.status]??val(employee.status)}${employee.archived?' (مؤرشف)':''}`],
-  ] as [string,string][]).filter(([,value])=>Boolean(value));
-  if(infoPairs.length){
-    const rowRecords:Record<string,string>[]=[];
-    for(let i=0;i<infoPairs.length;i+=2)rowRecords.push({label1:infoPairs[i][0],value1:infoPairs[i][1],label2:infoPairs[i+1]?.[0]??'',value2:infoPairs[i+1]?.[1]??''});
-    const cols:Column[]=[{label:'البيان',width:60,value:'label1'},{label:'القيمة',width:CONTENT_W/2-60,value:'value1'},{label:'البيان',width:60,value:'label2'},{label:'القيمة',width:CONTENT_W/2-60,value:'value2'}];
-    const infoRowHeight=20;
-    startSection('بيانات الموظف',rowRecords.length*infoRowHeight);
-    rowRecords.forEach((row,index)=>{
-      let right=PAGE_W-MARGIN;
-      cols.forEach(col=>{
-        const cx=right-col.width,isLabel=col.value.startsWith('label'),text=row[col.value];
-        page.rect(cx,y,col.width,infoRowHeight,{fill:isLabel?C.headerFill:index%2?C.alt:C.white});
-        page.rect(cx,y,col.width,infoRowHeight,{stroke:C.border,lineWidth:.4});
-        if(text)page.text(text,{x:cx+4,top:y+5,font:isLabel?'bold':'regular',size:9,color:isLabel?C.headerText:C.body,align:'right',maxWidth:col.width-8});
-        right=cx;
+  /**
+   * يرسم جدولًا واحدًا أو عدة جداول متجاورة (lanes) بتصميم القالب مع ترقيم الصفحات وتكرار صف الرأس.
+   * اللَّين الأول هو الأيمن. الصف لا ينقسم بين صفحتين إلا إذا كان أطول من صفحة كاملة.
+   */
+  const drawLanes = (title: string, input: Lane[], options: TableOptions, keepColumns = false) => {
+    const active = input.filter(lane => lane.rows.length);
+    if (!active.length) return;
+    const lanes = active.map(lane => ({
+      ...lane,
+      columns: fitColumns(keepColumns ? lane.columns : usableColumns(lane.columns, lane.rows), lane.width),
+    })).filter(lane => lane.columns.length);
+    if (!lanes.length) return;
+    const no = ++sectionNo;
+    const captionH = lanes.some(lane => lane.caption) ? 20 : 0;
+    const headerLineH = options.headerSize * 1.3;
+    const headerLines = lanes.map(lane => lane.columns.map(col => wrapText(col.label, options.headerSize, col.width - CELL_PAD_X * 2, fonts.bold.metrics)));
+    const headerH = Math.max(options.minRow, Math.max(...headerLines.flat().map(lines => lines.length)) * headerLineH + CELL_PAD_Y * 2);
+    const wrapped = lanes.map(lane => lane.rows.map(row => lane.columns.map(col =>
+      row[col.value] ? wrapText(row[col.value], options.bodySize, col.width - CELL_PAD_X * 2, metricsOf(col.bold ?? options.bodyBold)) : [''])));
+    const count = Math.max(...lanes.map(lane => lane.rows.length));
+    const lineCount = (index: number) => Math.max(1, ...wrapped.map(lane => lane[index] ? Math.max(1, ...lane[index].map(lines => lines.length)) : 1));
+    const partHeight = (lineTotal: number) => Math.max(options.minRow, lineTotal * options.lineH + CELL_PAD_Y * 2);
+
+    const drawHeaderRow = () => {
+      lanes.forEach((lane, laneIndex) => {
+        let right = lane.x + lane.width;
+        lane.columns.forEach((col, colIndex) => {
+          const cx = right - col.width;
+          page.rect(cx, y, col.width, headerH, { fill: C.navy });
+          page.rect(cx, y, col.width, headerH, { stroke: C.border, lineWidth: 0.5 });
+          const textLines = headerLines[laneIndex][colIndex];
+          const blockTop = y + (headerH - textLines.length * headerLineH) / 2;
+          textLines.forEach((line, i) => page.text(line, { x: cx + CELL_PAD_X, top: blockTop + i * headerLineH + (headerLineH - options.headerSize) / 2, font: 'bold', size: options.headerSize, color: C.white, align: 'center', maxWidth: col.width - CELL_PAD_X * 2 }));
+          right = cx;
+        });
       });
-      y+=infoRowHeight;
-    });
-    y+=3;
+      y += headerH;
+    };
+    const openPart = (continued: boolean) => {
+      if (continued) {
+        newPage();
+        heading(title, no, true);
+      }
+      if (captionH) {
+        lanes.forEach(lane => {
+          if (lane.caption) page.text(lane.caption, { x: lane.x, top: y + 2, font: 'bold', size: 12.5, color: C.navy, align: 'right', maxWidth: lane.width });
+        });
+        y += captionH;
+      }
+      drawHeaderRow();
+    };
+    const drawRowPart = (index: number, firstLine: number, take: number) => {
+      const height = partHeight(take);
+      lanes.forEach((lane, laneIndex) => {
+        if (!lane.rows[index]) return;
+        let right = lane.x + lane.width;
+        lane.columns.forEach((col, colIndex) => {
+          const cx = right - col.width;
+          page.rect(cx, y, col.width, height, { stroke: C.border, lineWidth: 0.5 });
+          const subset = wrapped[laneIndex][index][colIndex].slice(firstLine, firstLine + take);
+          const blockTop = y + (height - subset.length * options.lineH) / 2;
+          subset.forEach((line, i) => page.text(line, {
+            x: cx + CELL_PAD_X, top: blockTop + i * options.lineH + (options.lineH - options.bodySize) / 2,
+            font: (col.bold ?? options.bodyBold) ? 'bold' : 'regular', size: options.bodySize,
+            color: col.color ?? C.black, align: col.align ?? 'center', maxWidth: col.width - CELL_PAD_X * 2,
+          }));
+          right = cx;
+        });
+      });
+      y += height;
+    };
+
+    if (y + HEADING_H + 4 + captionH + headerH + partHeight(lineCount(0)) > CONTENT_BOTTOM) newPage();
+    heading(title, no);
+    openPart(false);
+    const fullPageLines = Math.floor((CONTENT_BOTTOM - (CONTINUED_TOP + HEADING_H + 4 + captionH + headerH) - CELL_PAD_Y * 2) / options.lineH);
+    for (let index = 0; index < count; index += 1) {
+      const total = lineCount(index);
+      if (total <= fullPageLines && y + partHeight(total) > CONTENT_BOTTOM) openPart(true);
+      let first = 0;
+      while (first < total) {
+        let capacity = Math.floor((CONTENT_BOTTOM - y - CELL_PAD_Y * 2) / options.lineH);
+        if (capacity < 1) {
+          openPart(true);
+          capacity = Math.floor((CONTENT_BOTTOM - y - CELL_PAD_Y * 2) / options.lineH);
+        }
+        const take = Math.min(total - first, capacity);
+        drawRowPart(index, first, take);
+        first += take;
+        if (first < total) openPart(true);
+      }
+    }
+    y += SECTION_GAP;
+  };
+
+  const single = (rows: Record<string, string>[], columns: Column[]): Lane[] => [{ x: LEFT, width: CONTENT_W, columns, rows }];
+  const pairLanes = (right: Lane, left: Lane, oneFullIfSolo = false): Lane[] => {
+    if (oneFullIfSolo && (!right.rows.length || !left.rows.length)) {
+      const only = right.rows.length ? right : left;
+      return [{ ...only, x: LEFT, width: CONTENT_W, caption: only.caption }];
+    }
+    return [right, left];
+  };
+  const gap = 8;
+  const half = (CONTENT_W - gap) / 2;
+  const rightX = LEFT + half + gap;
+
+  /* 1. بيانات الموظف */
+  {
+    const place = [val(employee.governorate), val(employee.branches)].filter(Boolean).join(' - ');
+    const sectorBranches = [val(employee.sector), place ? `( ${place} )` : ''].filter(Boolean).join(' – ');
+    const status = `${EMPLOYEE_STATUS_LABELS[employee.status] ?? val(employee.status)}${employee.archived ? ' (مؤرشف)' : ''}`;
+    const row = { code: val(employee.code), no: val(employee.employeeNo), date: dmy(employee.employmentDate), job: val(employee.jobTitle), status, sector: sectorBranches };
+    const columns: Column[] = [
+      { label: 'كود الموظف', width: 66, value: 'code', color: C.accent },
+      { label: 'رقم الموظف', width: 68, value: 'no' },
+      { label: 'تاريخ التعيين', width: 80, value: 'date' },
+      { label: 'الوظيفة', width: 90, value: 'job' },
+      { label: 'الحالة', width: 56, value: 'status' },
+      { label: 'قطاع – الفروع المكلف بها', width: 213, value: 'sector' },
+    ];
+    drawLanes('بيانات الموظف', single([row], columns), IDENTITY);
   }
 
+  /* 2. ملاحظات على الموظف — صندوق رمادي بنقاط سهمية */
   const profileNotes = [
     ...(val(employee.notes) ? [val(employee.notes)] : []),
     ...(data.employeeNotes ?? []).filter((row) => row.employeeId === employee.id && val(row.note)).map((row) => val(row.note)),
   ];
-  if(profileNotes.length){
-    const noteRows=profileNotes.map((note,index)=>({note:`${index+1}. ${note}`}));
-    drawPaginatedTable('ملاحظات على الموظف',{columns:[{label:'الملاحظات',width:CONTENT_W,value:'note'}],rows:noteRows},MARGIN,CONTENT_W,{bodySize:9.5,keepColumns:true});
+  if (profileNotes.length) {
+    const NOTE_SIZE = 11.7, NOTE_LINE = 15, NOTE_GAP = 2, BOX_TOP = 12, BOX_BOTTOM = 8, BOX_PAD = 8, TEXT_INDENT = 22;
+    const textWidth = CONTENT_W - BOX_PAD * 2 - TEXT_INDENT;
+    const items = profileNotes.map(note => wrapText(note, NOTE_SIZE, textWidth, fonts.bold.metrics));
+    const no = ++sectionNo;
+    const itemHeight = (index: number, first: boolean) => items[index].length * NOTE_LINE + (first ? 0 : NOTE_GAP);
+    if (y + HEADING_H + 4 + BOX_TOP + itemHeight(0, true) + BOX_BOTTOM > CONTENT_BOTTOM) newPage();
+    heading('ملاحظات على الموظف', no);
+    let index = 0;
+    while (index < items.length) {
+      const available = CONTENT_BOTTOM - y - BOX_TOP - BOX_BOTTOM;
+      let used = 0;
+      let end = index;
+      while (end < items.length) {
+        const h = itemHeight(end, end === index);
+        if (end > index && used + h > available) break;
+        used += h;
+        end += 1;
+      }
+      const boxHeight = BOX_TOP + used + BOX_BOTTOM;
+      page.rect(LEFT, y, CONTENT_W, boxHeight, { fill: C.notesFill });
+      page.rect(LEFT, y, CONTENT_W, boxHeight, { stroke: C.border, lineWidth: 0.5 });
+      let cursor = y + BOX_TOP;
+      for (let i = index; i < end; i += 1) {
+        if (i > index) cursor += NOTE_GAP;
+        const center = cursor + NOTE_LINE / 2;
+        const bx = RIGHT - BOX_PAD - 5; // سهم صغير يشير لليسار (اتجاه القراءة)
+        const py = (top: number) => (PAGE_H - top).toFixed(2);
+        page.path(`${(bx + 3.8).toFixed(2)} ${py(center - 3.8)} m ${(bx - 4.4).toFixed(2)} ${py(center)} l ${(bx + 3.8).toFixed(2)} ${py(center + 3.8)} l ${(bx + 1.5).toFixed(2)} ${py(center)} l h`, C.black);
+        items[i].forEach((line, lineIndex) => page.text(line, { x: LEFT + BOX_PAD, top: cursor + lineIndex * NOTE_LINE + (NOTE_LINE - NOTE_SIZE) / 2, font: 'bold', size: NOTE_SIZE, color: C.black, align: 'right', maxWidth: textWidth }));
+        cursor += items[i].length * NOTE_LINE;
+      }
+      y += boxHeight;
+      index = end;
+      if (index < items.length) {
+        newPage();
+        heading('ملاحظات على الموظف', no, true);
+      }
+    }
+    y += SECTION_GAP;
   }
 
-  if(tables.visits.length){
-    const visitCount=tables.visits.length;
-    const visitWord=visitCount===2?'زيارتان':visitCount>=3&&visitCount<=10?'زيارات':'زيارة';
-    const visitTitle=`الزيارات الميدانية (${visitCount} ${visitWord})`;
-    const sorted=tables.visits,cut=Math.ceil(sorted.length/2);
-    const rightRows=sorted.slice(0,cut).map(row=>({date:row.date,branch:row.branch,customer:row.customer}));
-    const leftRows=sorted.slice(cut).map(row=>({date:row.date,branch:row.branch,customer:row.customer}));
-    const gap=8,half=(CONTENT_W-gap)/2;
-    const cols=(w:number):Column[]=>[{label:'تاريخ الزيارة',width:w*.29,value:'date'},{label:'الفرع',width:w*.27,value:'branch'},{label:'اسم العميل',width:w*.44,value:'customer'}];
-    const rightTable:TableData={columns:cols(half),rows:rightRows},leftTable:TableData={columns:cols(half),rows:leftRows};
-    if(!leftRows.length)drawPaginatedTable(visitTitle,rightTable,MARGIN,CONTENT_W,{bodySize:9.1,keepColumns:true});
-    else drawPaginatedTwoTables(visitTitle,rightTable,leftTable,{bodySize:9.1,keepColumns:true});
-  }
-
-  if(tables.leaves.length||tables.permissions.length){
-    const half=(CONTENT_W-8)/2;
-    const makeLeaveTable=(rows:typeof tables.leaves,title:string):TableData=>({title,columns:[
-      {label:'التاريخ',width:half*.28,value:'date'},{label:'النوع',width:half*.35,value:'type'},{label:'المدة',width:half*.18,value:'duration'},{label:'الملاحظات',width:half*.19,value:'notes'},
-    ],rows});
-    drawPaginatedTwoTables('الإجازات والأذونات',makeLeaveTable(tables.leaves,'الإجازات'),makeLeaveTable(tables.permissions,'الأذونات'),{titleBand:true,oneFullIfSolo:true,bodySize:8.9});
-  }
-
-  if(tables.minutes.length){
-    const definitions:Column[]=[
-      {label:'التاريخ',width:52,value:'date'},{label:'طلب الملف',width:53,value:'request'},{label:'استلام الملف',width:58,value:'received'},
-      {label:'الرد على الملف',width:58,value:'response'},{label:'نتيجة الفحص',width:72,value:'result'},{label:'مدة الفحص',width:58,value:'duration'},
-      {label:'حالة التأخير',width:58,value:'delay'},{label:'بيانات أخرى',width:170,value:'extra'},
+  /* 3. الزيارات الميدانية */
+  if (tables.visits.length) {
+    const visitCount = tables.visits.length;
+    const visitWord = visitCount === 2 ? 'زيارتان' : visitCount >= 3 && visitCount <= 10 ? 'زيارات' : 'زيارة';
+    const title = `الزيارات الميدانية (${visitCount} ${visitWord})`;
+    const cut = Math.ceil(tables.visits.length / 2);
+    const cols = (w: number): Column[] => [
+      { label: 'تاريخ الزيارة', width: w * .29, value: 'date' },
+      { label: 'الفرع', width: w * .27, value: 'branch' },
+      { label: 'اسم العميل', width: w * .44, value: 'customer', align: 'right' },
     ];
-    const columns=usableColumns(definitions,tables.minutes);
-    drawPaginatedTable('محاضر يومية',{columns,rows:tables.minutes},MARGIN,CONTENT_W,{bodySize:8.9,headerHeight:17});
+    const rightRows = tables.visits.slice(0, cut).map(row => ({ date: row.date, branch: row.branch, customer: row.customer }));
+    const leftRows = tables.visits.slice(cut).map(row => ({ date: row.date, branch: row.branch, customer: row.customer }));
+    drawLanes(title, pairLanes({ x: rightX, width: half, columns: cols(half), rows: rightRows }, { x: LEFT, width: half, columns: cols(half), rows: leftRows }, true), { ...DENSE, bodySize: 10.4 }, true);
   }
 
-  if(tables.late.length||tables.early.length){
-    const half=(CONTENT_W-8)/2;
-    const makeAttendance=(rows:typeof tables.late,title:string,w:number):TableData=>({title,columns:[
-      {label:'التاريخ',width:w*.23,value:'date'},{label:'الوقت',width:w*.21,value:'time'},{label:'المدة',width:w*.22,value:'duration'},{label:'ملاحظات',width:w*.34,value:'notes'},
-    ],rows});
-    drawPaginatedTwoTables('التأخيرات',makeAttendance(tables.late,'تأخر الحضور',half),makeAttendance(tables.early,'الانصراف المبكر',half),{titleBand:true,oneFullIfSolo:true,bodySize:8.9});
+  /* 4. الإجازات والأذونات */
+  if (tables.leaves.length || tables.permissions.length) {
+    const cols = (w: number): Column[] => [
+      { label: 'التاريخ', width: w * .28, value: 'date' },
+      { label: 'النوع', width: w * .35, value: 'type' },
+      { label: 'المدة', width: w * .18, value: 'duration' },
+      { label: 'الملاحظات', width: w * .19, value: 'notes', align: 'right' },
+    ];
+    drawLanes('الإجازات والأذونات', pairLanes(
+      { x: rightX, width: half, columns: cols(half), rows: tables.leaves, caption: 'الإجازات' },
+      { x: LEFT, width: half, columns: cols(half), rows: tables.permissions, caption: 'الأذونات' },
+      true,
+    ), DENSE);
   }
 
-  if(tables.observations.length){
-    const columns:Column[]=[{label:'التاريخ',width:54,value:'date'},{label:'التفاصيل',width:CONTENT_W-54,value:'details'}];
-    drawPaginatedTable('الملاحظات والمتابعات',{columns,rows:tables.observations},MARGIN,CONTENT_W,{bodySize:8.8,headerHeight:16});
+  /* 5. محاضر يومية */
+  if (tables.minutes.length) {
+    const definitions: Column[] = [
+      { label: 'التاريخ', width: 54, value: 'date' }, { label: 'طلب الملف', width: 48, value: 'request' }, { label: 'استلام الملف', width: 52, value: 'received' },
+      { label: 'الرد على الملف', width: 52, value: 'response' }, { label: 'نتيجة الفحص', width: 64, value: 'result' }, { label: 'مدة الفحص', width: 54, value: 'duration' },
+      { label: 'حالة التأخير', width: 54, value: 'delay' }, { label: 'بيانات أخرى', width: 195, value: 'extra', align: 'right' },
+    ];
+    drawLanes('محاضر يومية', single(tables.minutes, definitions), DENSE);
   }
 
-  pages.forEach((current,index)=>{
-    current.line(MARGIN,FOOTER_TOP-5,PAGE_W-MARGIN,FOOTER_TOP-5,C.border,.6);
-    current.text('كاش للتمويل متناهي الصغر — ملف الموظف',{x:MARGIN,top:FOOTER_TOP,font:'regular',size:7.2,color:C.muted,align:'right',maxWidth:CONTENT_W*.7});
-    current.text(`صفحة ${index+1} من ${pages.length}`,{x:MARGIN,top:FOOTER_TOP,font:'regular',size:7.2,color:C.muted,align:'left',maxWidth:CONTENT_W});
+  /* 6. التأخيرات */
+  if (tables.late.length || tables.early.length) {
+    const cols = (w: number): Column[] => [
+      { label: 'التاريخ', width: w * .23, value: 'date' }, { label: 'الوقت', width: w * .21, value: 'time' },
+      { label: 'المدة', width: w * .22, value: 'duration' }, { label: 'ملاحظات', width: w * .34, value: 'notes', align: 'right' },
+    ];
+    drawLanes('التأخيرات', pairLanes(
+      { x: rightX, width: half, columns: cols(half), rows: tables.late, caption: 'تأخر الحضور' },
+      { x: LEFT, width: half, columns: cols(half), rows: tables.early, caption: 'الانصراف المبكر' },
+      true,
+    ), DENSE);
+  }
+
+  /* 7. الملاحظات والمتابعات */
+  if (tables.observations.length) {
+    drawLanes('الملاحظات والمتابعات', single(tables.observations, [
+      { label: 'التاريخ', width: 62, value: 'date' },
+      { label: 'التفاصيل', width: CONTENT_W - 62, value: 'details', align: 'right' },
+    ]), { ...DENSE, bodySize: 10 });
+  }
+
+  /* التذييل: خط علوي رفيع C9D6E2 ونص رمادي متوسّط كما في القالب */
+  pages.forEach((current, index) => {
+    current.line(LEFT, FOOTER_RULE_TOP, RIGHT, FOOTER_RULE_TOP, C.footerRule, 0.5);
+    current.text(`كاش للتمويل متناهي الصغر — ملف الموظف — صفحة ${index + 1} من ${pages.length}`, { x: LEFT, top: FOOTER_RULE_TOP + 4.5, font: 'regular', size: 10.4, color: C.footerText, align: 'center', maxWidth: CONTENT_W });
     doc.addPage(current);
   });
   return doc.build();

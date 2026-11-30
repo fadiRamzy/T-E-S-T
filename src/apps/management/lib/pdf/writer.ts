@@ -14,6 +14,19 @@ export interface PdfFontSource {
   bytes: Uint8Array;
 }
 
+/** صورة RGB مع قناة شفافية؛ البيانات مضغوطة مسبقًا بـ Flate */
+export interface PdfImageSource {
+  width: number;
+  height: number;
+  rgbFlate: Uint8Array;
+  alphaFlate: Uint8Array;
+}
+
+interface ImageHandle {
+  resourceName: string;
+  objectId: number;
+}
+
 interface FontHandle {
   name: string;
   metrics: FontMetrics;
@@ -90,6 +103,12 @@ export class PdfPage {
     );
   }
 
+  /** يرسم صورة مسجّلة في المستند؛ الإحداثيات من أعلى الصفحة (يسمح بقيم سالبة للنزيف خارج الحافة) */
+  image(resourceName: string, x: number, top: number, width: number, height: number) {
+    const y = this.height - top - height;
+    this.ops.push(`q ${width} 0 0 ${height} ${x} ${y} cm /${resourceName} Do Q`);
+  }
+
   /** مثلث/شكل مملوء بمسار */
   path(commands: string, fill: string) {
     this.ops.push(`${fill} rg ${commands} f`);
@@ -139,6 +158,7 @@ export class PdfDocument {
   private readonly objects: Array<Uint8Array | null> = [];
   private readonly pages: Array<{ content: string; pageId: number }> = [];
   private readonly fonts: FontHandle[] = [];
+  private readonly images: ImageHandle[] = [];
   private pageWidth: number;
   private pageHeight: number;
   private readonly metricsByName = new Map<string, FontMetrics>();
@@ -184,6 +204,31 @@ export class PdfDocument {
     };
     this.fonts.push(handle);
     this.metricsByName.set(resourceName === 'F2' ? 'bold' : 'regular', source.metrics);
+    return handle;
+  }
+
+  /** يسجّل صورة (مع SMask للشفافية) ويعيد اسم المورد لاستخدامه في page.image */
+  addImage(resourceName: string, source: PdfImageSource): ImageHandle {
+    const imageId = this.reserve();
+    const maskId = this.reserve();
+    const stream = (dict: string, data: Uint8Array) =>
+      concat([utf8(`<< ${dict} /Length ${data.length} /Filter /FlateDecode >>\nstream\n`), data, utf8('\nendstream')]);
+    this.set(
+      maskId,
+      stream(
+        `/Type /XObject /Subtype /Image /Width ${source.width} /Height ${source.height} /ColorSpace /DeviceGray /BitsPerComponent 8`,
+        source.alphaFlate,
+      ),
+    );
+    this.set(
+      imageId,
+      stream(
+        `/Type /XObject /Subtype /Image /Width ${source.width} /Height ${source.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask ${maskId} 0 R`,
+        source.rgbFlate,
+      ),
+    );
+    const handle: ImageHandle = { resourceName, objectId: imageId };
+    this.images.push(handle);
     return handle;
   }
 
@@ -257,10 +302,13 @@ export class PdfDocument {
       );
       const pageId = this.reserve();
       const resources = this.fonts.map((font) => `/${font.resourceName} ${font.type0Id} 0 R`).join(' ');
+      const xObjects = this.images.length
+        ? ` /XObject << ${this.images.map((image) => `/${image.resourceName} ${image.objectId} 0 R`).join(' ')} >>`
+        : '';
       this.set(
         pageId,
         utf8(
-          `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${this.pageWidth} ${this.pageHeight}] /Resources << /Font << ${resources} >> >> /Contents ${contentId} 0 R >>`,
+          `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${this.pageWidth} ${this.pageHeight}] /Resources << /Font << ${resources} >>${xObjects} >> /Contents ${contentId} 0 R >>`,
         ),
       );
       pageIds.push(pageId);
