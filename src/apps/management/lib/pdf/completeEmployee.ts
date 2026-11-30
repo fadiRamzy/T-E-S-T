@@ -55,9 +55,9 @@ const C = {
   footerText: '0.3725 0.4196 0.4784', // #5F6B7A
   footerRule: '0.7882 0.8392 0.8863', // #C9D6E2
 };
-/* Times New Roman أصغر بصريًا من Arial في العربية؛ الأحجام مكبّرة نحو 1.3× لتطابق حجم القالب على الصفحة */
-const IDENTITY: TableOptions = { bodySize: 13, headerSize: 13, bodyBold: true, lineH: 16.5, minRow: 25 };
-const DENSE: TableOptions = { bodySize: 10.2, headerSize: 10.8, bodyBold: false, lineH: 13.4, minRow: 21.5 };
+/* أحجام خطوط الجداول والملاحظات مطابقة للقالب: بيانات الموظف 10pt · الملاحظات وباقي الأقسام 9pt */
+const IDENTITY: TableOptions = { bodySize: 10, headerSize: 10, bodyBold: true, lineH: 13, minRow: 21 };
+const DENSE: TableOptions = { bodySize: 9, headerSize: 9, bodyBold: false, lineH: 11.8, minRow: 19.95 };
 
 const val = (value: unknown): string => value === null || value === undefined ? '' : String(value).trim();
 const d = (value?: string | null) => value ? value.slice(0,10) : '';
@@ -197,7 +197,7 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
     })).filter(lane => lane.columns.length);
     if (!lanes.length) return;
     const no = ++sectionNo;
-    const captionH = lanes.some(lane => lane.caption) ? 20 : 0;
+    const captionH = lanes.some(lane => lane.caption) ? 16 : 0;
     const headerLineH = options.headerSize * 1.3;
     const headerLines = lanes.map(lane => lane.columns.map(col => wrapText(col.label, options.headerSize, col.width - CELL_PAD_X * 2, fonts.bold.metrics)));
     const headerH = Math.max(options.minRow, Math.max(...headerLines.flat().map(lines => lines.length)) * headerLineH + CELL_PAD_Y * 2);
@@ -229,7 +229,7 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
       }
       if (captionH) {
         lanes.forEach(lane => {
-          if (lane.caption) page.text(lane.caption, { x: lane.x, top: y + 2, font: 'bold', size: 12.5, color: C.navy, align: 'right', maxWidth: lane.width });
+          if (lane.caption) page.text(lane.caption, { x: lane.x, top: y + 2, font: 'bold', size: 9, color: C.navy, align: 'right', maxWidth: lane.width });
         });
         y += captionH;
       }
@@ -314,7 +314,7 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
     ...(data.employeeNotes ?? []).filter((row) => row.employeeId === employee.id && val(row.note)).map((row) => val(row.note)),
   ];
   if (profileNotes.length) {
-    const NOTE_SIZE = 11.7, NOTE_LINE = 15, NOTE_GAP = 2, BOX_TOP = 12, BOX_BOTTOM = 8, BOX_PAD = 8, TEXT_INDENT = 22;
+    const NOTE_SIZE = 9, NOTE_LINE = 12, NOTE_GAP = 1.5, BOX_TOP = 12, BOX_BOTTOM = 8, BOX_PAD = 8, TEXT_INDENT = 22;
     const textWidth = CONTENT_W - BOX_PAD * 2 - TEXT_INDENT;
     const items = profileNotes.map(note => wrapText(note, NOTE_SIZE, textWidth, fonts.bold.metrics));
     const no = ++sectionNo;
@@ -368,7 +368,7 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
     ];
     const rightRows = tables.visits.slice(0, cut).map(row => ({ date: row.date, branch: row.branch, customer: row.customer }));
     const leftRows = tables.visits.slice(cut).map(row => ({ date: row.date, branch: row.branch, customer: row.customer }));
-    drawLanes(title, pairLanes({ x: rightX, width: half, columns: cols(half), rows: rightRows }, { x: LEFT, width: half, columns: cols(half), rows: leftRows }, true), { ...DENSE, bodySize: 10.4 }, true);
+    drawLanes(title, pairLanes({ x: rightX, width: half, columns: cols(half), rows: rightRows }, { x: LEFT, width: half, columns: cols(half), rows: leftRows }, true), DENSE, true);
   }
 
   /* 4. الإجازات والأذونات */
@@ -414,7 +414,7 @@ export async function buildCompleteEmployeePdf(data: CompleteEmployeeData, fonts
     drawLanes('الملاحظات والمتابعات', single(tables.observations, [
       { label: 'التاريخ', width: 62, value: 'date' },
       { label: 'التفاصيل', width: CONTENT_W - 62, value: 'details', align: 'right' },
-    ]), { ...DENSE, bodySize: 10 });
+    ]), DENSE);
   }
 
   /* التذييل: خط علوي رفيع C9D6E2 ونص رمادي متوسّط كما في القالب */
