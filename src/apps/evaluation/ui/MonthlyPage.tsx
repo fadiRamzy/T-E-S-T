@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { monthTotal } from '../domain/calc';
 import { CAP, MONTH_NAMES, SCORE_SHORT, SCORE_HEADERS } from '../domain/constants';
 import { isoToSerial, serialToISO } from '../domain/dates';
@@ -16,10 +16,29 @@ export function MonthlyPage({ model }: { model: AppModel }) {
   const [size, setSize] = useState(25);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<MonthRecord | null>(null);
+  const [justAdded, setJustAdded] = useState<string | null>(null);
   const recs = useMemo(() => model.months.filter((r) => r.month === month).sort((a, b) => a.row - b.row), [model, month]);
   const free = CAP.monthRows - recs.length;
   const paged = slicePage(recs, page, size);
   const base = gridOf(model).firstRow - 1;
+
+  // After «إضافة»: انتقل إلى صفحة الصف الجديد، مرّر إليه، وركّز أول حقل قابل للتعديل فيه.
+  useEffect(() => {
+    if (justAdded === null) return;
+    const idx = recs.findIndex((r) => codeKey(r.code) === justAdded);
+    if (idx < 0) return;
+    const target = Math.floor(idx / size) + 1;
+    if (target !== page) { setPage(target); return; }
+    const row = recs[idx].row;
+    const raf = requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[data-rec-row="${row}"]`);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center' });
+      el.querySelector<HTMLInputElement>('input.cellin')?.focus({ preventScroll: true });
+      setJustAdded(null);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [justAdded, recs, page, size]);
 
   const upd = (r: MonthRecord, patch: Partial<MonthRecord>) =>
     commit('تعديل تقييم شهري', (m) => updateMonthRecord(m, r.month, r.row, { ...r, ...patch }));
@@ -68,7 +87,7 @@ export function MonthlyPage({ model }: { model: AppModel }) {
               const issues = validateMonthRecord(model, r, r);
               const joined = typeof r.join === 'number' ? serialToISO(r.join, model.date1904).split('-').reverse().join('/') : r.join;
               return (
-                <tbody key={r.row} className="rec">
+                <tbody key={r.row} className="rec" data-rec-row={r.row}>
                   <tr className="main">
                     <td className="c rownum" data-label="صف">{r.row - base}</td>
                     <td className="emp"><b>{r.name || <i className="note">بدون اسم</i>}</b><span className="sub num">{String(r.code ?? '')}</span></td>
@@ -98,7 +117,7 @@ export function MonthlyPage({ model }: { model: AppModel }) {
         )}
       </div>
       <Pagination total={recs.length} page={page} size={size} onPage={setPage} onSize={(n) => { setSize(n); setPage(1); }} />
-      {adding && <AddModal model={model} month={month} onClose={() => setAdding(false)} />}
+      {adding && <AddModal model={model} month={month} onAdded={(code) => setJustAdded(codeKey(code))} onClose={() => setAdding(false)} />}
       {editing && <RecordModal model={model} initial={editing} onClose={() => setEditing(null)} />}
     </>
   );
@@ -144,7 +163,7 @@ function RecordForm({ model, rec, setRec, original, hideIdentity }: { model: App
   );
 }
 
-function AddModal({ model, month, onClose }: { model: AppModel; month: number; onClose: () => void }) {
+function AddModal({ model, month, onClose, onAdded }: { model: AppModel; month: number; onClose: () => void; onAdded: (code: Raw) => void }) {
   const roster = buildRoster(model).rows;
   const inMonth = new Set(model.months.filter((r) => r.month === month).map((r) => codeKey(r.code)));
   const candidates = roster.filter((e) => !inMonth.has(String(e.code)));
@@ -163,7 +182,7 @@ function AddModal({ model, month, onClose }: { model: AppModel; month: number; o
   const save = () => {
     const { row: _r, ...rest } = cur;
     void _r;
-    if (commit('إضافة موظف لشهر', (m) => addMonthRecord(m, rest))) { toast('تمت الإضافة', 'ok', true); onClose(); }
+    if (commit('إضافة موظف لشهر', (m) => addMonthRecord(m, rest))) { toast('تمت الإضافة', 'ok', true); onAdded(cur.code); onClose(); }
   };
   return (
     <Modal title={`إضافة موظف — ${MONTH_NAMES[month - 1]}`} onClose={onClose} wide>
